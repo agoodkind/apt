@@ -1,0 +1,12 @@
+# Go build output
+/fetch-debs
+/dist/
+
+# go-makefile cache
+.make/
+
+# Downloaded Debian packages
+debs/
+
+# Editor artifacts
+.DS_Store

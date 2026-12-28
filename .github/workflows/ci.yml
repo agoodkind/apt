@@ -1,0 +1,29 @@
+# This workflow runs go-makefile build, test, and lint checks plus repositories.json validation for agoodkind/apt.
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    uses: agoodkind/go-makefile/.github/workflows/_ci.yml@main
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    secrets: inherit
+  validate:
+    name: Validate repositories.json
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Validate repositories.json
+        run: jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and test("^[^/]+/[^/]+$"))' repositories.json

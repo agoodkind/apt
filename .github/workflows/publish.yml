@@ -1,0 +1,51 @@
+# This workflow collects Debian packages from configured GitHub Releases, signs one APT repository, and deploys it to Cloudflare Pages for apt.goodkind.io.
+name: Publish APT repository
+
+on:
+  repository_dispatch:
+    types: [release-published]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 11 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apt-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and deploy apt.goodkind.io
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Fetch release packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: go run ./cmd/fetch-debs -repos repositories.json -out debs
+      - uses: morph027/apt-repo-action@v4
+        id: repository
+        with:
+          repo-name: goodkind
+          origin: goodkind
+          label: goodkind
+          suite: stable
+          codename: stable
+          components: main
+          architectures: amd64 arm64
+          scan-dir: debs
+          signing-key: ${{ secrets.APT_SIGNING_KEY }}
+      - uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ee7d7ca7d611ef8c2a07885e8362de0c
+          command: pages deploy ${{ steps.repository.outputs.dir }} --project-name=goodkind-apt --branch=main
