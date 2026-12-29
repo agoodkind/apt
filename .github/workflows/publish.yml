@@ -1,4 +1,4 @@
-# This workflow collects Debian packages from configured GitHub Releases, signs one APT repository, and deploys it to Cloudflare Pages for apt.goodkind.io.
+# This workflow collects Debian packages from configured GitHub Releases, signs the APT repository with RFC 9980 ML-DSA, verifies signatures with sqv 1.6.0, and deploys to Cloudflare Pages for apt.goodkind.io.
 name: Publish APT repository
 
 on:
@@ -18,8 +18,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Build and deploy apt.goodkind.io
+  build:
+    name: Build APT repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -44,8 +44,80 @@ jobs:
           architectures: amd64 arm64
           scan-dir: debs
           signing-key: ${{ secrets.APT_SIGNING_KEY }}
+      - name: Remove classical Release.gpg
+        run: rm -f "${{ steps.repository.outputs.dir }}/dists/stable/Release.gpg"
+      - name: Remove classical InRelease
+        run: rm -f "${{ steps.repository.outputs.dir }}/dists/stable/InRelease"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apt-repo-unsigned
+          path: ${{ steps.repository.outputs.dir }}
+          if-no-files-found: error
+
+  sign:
+    name: Sign and verify with ML-DSA
+    needs: build
+    runs-on: ubuntu-latest
+    container:
+      image: rust:1-trixie
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: apt-repo-unsigned
+          path: repo
+      - uses: actions/cache@v6
+        id: sequoia-cache
+        with:
+          path: /usr/local/sequoia
+          key: sequoia-trixie-sq-1.5.1-sqv-1.6.0-openssl
+      - name: Update Debian package index
+        if: steps.sequoia-cache.outputs.cache-hit != 'true'
+        run: apt-get update
+      - name: Install OpenSSL 3.5 build dependencies
+        if: steps.sequoia-cache.outputs.cache-hit != 'true'
+        run: apt-get install -y --no-install-recommends libssl-dev pkg-config clang libsqlite3-dev capnproto nettle-dev
+      - name: Compile sequoia-sq with crypto-openssl
+        if: steps.sequoia-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked --root /usr/local/sequoia --no-default-features --features crypto-openssl sequoia-sq --version 1.5.1
+      - name: Compile sequoia-sqv with crypto-openssl
+        if: steps.sequoia-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked --root /usr/local/sequoia --no-default-features --features crypto-openssl sequoia-sqv --version 1.6.0
+      - name: Write ML-DSA signing key
+        env:
+          APT_MLDSA_SIGNING_KEY: ${{ secrets.APT_MLDSA_SIGNING_KEY }}
+        run: printf '%s\n' "${APT_MLDSA_SIGNING_KEY}" > /tmp/mldsa-key.asc
+      - name: Restrict signing key permissions
+        run: chmod 600 /tmp/mldsa-key.asc
+      - name: Extract ML-DSA public key
+        run: /usr/local/sequoia/bin/sq key delete --cert-file=/tmp/mldsa-key.asc --output=/tmp/mldsa-pub.asc
+      - name: Sign Release.gpg with ML-DSA
+        run: /usr/local/sequoia/bin/sq sign --signer-file /tmp/mldsa-key.asc --signature-file repo/dists/stable/Release.gpg repo/dists/stable/Release
+      - name: Sign InRelease with ML-DSA
+        run: /usr/local/sequoia/bin/sq sign --signer-file /tmp/mldsa-key.asc --cleartext --output repo/dists/stable/InRelease repo/dists/stable/Release
+      - name: Verify Release.gpg with sqv 1.6.0
+        run: /usr/local/sequoia/bin/sqv --keyring /tmp/mldsa-pub.asc --signature-file repo/dists/stable/Release.gpg repo/dists/stable/Release
+      - name: Verify InRelease with sqv 1.6.0
+        run: /usr/local/sequoia/bin/sqv --keyring /tmp/mldsa-pub.asc --cleartext --output /dev/null repo/dists/stable/InRelease
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f /tmp/mldsa-key.asc /tmp/mldsa-pub.asc
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apt-repo-signed
+          path: repo
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy apt.goodkind.io
+    needs: sign
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: apt-repo-signed
+          path: repo
       - uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ee7d7ca7d611ef8c2a07885e8362de0c
-          command: pages deploy ${{ steps.repository.outputs.dir }} --project-name=goodkind-apt --branch=main
+          command: pages deploy repo --project-name=goodkind-apt --branch=main
