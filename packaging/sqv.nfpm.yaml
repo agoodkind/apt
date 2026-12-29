@@ -1,0 +1,20 @@
+# This file defines the Debian package layout for sequoia-sqv built with OpenSSL 3.5 for Debian 13 hosts and guests.
+name: sqv
+arch: ${DEB_ARCH}
+platform: linux
+version: ${SQV_DEB_VERSION}
+version_schema: none
+section: utils
+priority: optional
+maintainer: agoodkind <agoodkind@users.noreply.github.com>
+homepage: https://sequoia-pgp.org/
+description: OpenPGP signature verification tool built with OpenSSL 3.5 for RFC 9980 ML-DSA support
+depends:
+  - libc6
+  - libgcc-s1
+  - libssl3t64 (>= 3.5.0)
+contents:
+  - src: dist/sqv
+    dst: /usr/bin/sqv
+    file_info:
+      mode: 0755
