@@ -1,0 +1,115 @@
+# This workflow compiles sequoia-sqv 1.6.0 against Debian 13 OpenSSL 3.5, packages Debian archives for amd64 and arm64, and publishes a GitHub Release.
+name: Release sqv
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - packaging/sqv.nfpm.yaml
+      - .github/workflows/release-sqv.yml
+  pull_request:
+    paths:
+      - packaging/sqv.nfpm.yaml
+      - .github/workflows/release-sqv.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SQV_CRATE_VERSION: "1.6.0"
+  SQV_DEB_VERSION: "1.6.0-1+goodkind1"
+
+jobs:
+  build:
+    name: Build sqv (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: rust:1-trixie
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install OpenSSL 3.5 build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends libssl-dev pkg-config clang
+      - name: Build sequoia-sqv with crypto-openssl
+        run: |
+          cargo install --locked --root /tmp/sqv-build --no-default-features --features crypto-openssl sequoia-sqv --version "${SQV_CRATE_VERSION}"
+          mkdir -p dist
+          cp /tmp/sqv-build/bin/sqv dist/sqv
+          strip dist/sqv
+          dist/sqv --version
+          ldd dist/sqv
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sqv-bin-${{ matrix.arch }}
+          path: dist/sqv
+          if-no-files-found: error
+
+  package:
+    name: Package sqv (${{ matrix.arch }})
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    env:
+      DEB_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: sqv-bin-${{ matrix.arch }}
+          path: dist
+      - name: Ensure sqv binary is executable
+        run: chmod 0755 dist/sqv
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build Debian package
+        run: |
+          mkdir -p dist/debs
+          go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0 package --config packaging/sqv.nfpm.yaml --packager deb --target dist/debs
+          ls -la dist/debs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sqv-deb-${{ matrix.arch }}
+          path: dist/debs/*.deb
+          if-no-files-found: error
+
+  publish:
+    name: Publish sqv GitHub Release
+    if: github.event_name != 'pull_request'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: sqv-deb-*
+          path: dist/debs
+          merge-multiple: true
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: sqv-${{ env.SQV_DEB_VERSION }}
+        run: |
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/debs/*.deb --clobber
+          else
+            gh release create "${TAG}" dist/debs/*.deb --title "sqv ${SQV_DEB_VERSION}" --notes "Sequoia sqv ${SQV_CRATE_VERSION} compiled with crypto-openssl against Debian 13 OpenSSL 3.5 for RFC 9980 ML-DSA verification."
+          fi
