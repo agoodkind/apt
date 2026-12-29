@@ -6,7 +6,7 @@ version: ${SQV_DEB_VERSION}
 version_schema: none
 section: utils
 priority: optional
-maintainer: agoodkind <agoodkind@users.noreply.github.com>
+maintainer: Alexander Goodkind <alex@goodkind.io>
 homepage: https://sequoia-pgp.org/
 description: OpenPGP signature verification tool built with OpenSSL 3.5 for RFC 9980 ML-DSA support
 depends:
