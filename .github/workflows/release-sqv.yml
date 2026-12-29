@@ -102,10 +102,15 @@ jobs:
           pattern: sqv-deb-*
           path: dist/debs
           merge-multiple: true
+      - name: Generate SHA-256 checksums
+        working-directory: dist/debs
+        run: sha256sum *.deb > checksums.txt
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: sqv-${{ env.SQV_DEB_VERSION }}
           name: sqv ${{ env.SQV_DEB_VERSION }}
           body: Sequoia sqv ${{ env.SQV_CRATE_VERSION }} compiled with crypto-openssl against Debian 13 OpenSSL 3.5 for RFC 9980 ML-DSA verification.
-          files: dist/debs/*.deb
+          files: |
+            dist/debs/*.deb
+            dist/debs/checksums.txt

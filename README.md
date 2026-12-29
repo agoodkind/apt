@@ -17,7 +17,8 @@ Rebuilds run on four triggers:
 
 | Secret | Purpose |
 | --- | --- |
-| `APT_SIGNING_KEY` | Armored GPG private key that signs `Release`, `InRelease`, and `Release.gpg` |
+| `APT_MLDSA_SIGNING_KEY` | Armored RFC 9980 `ML-DSA-87+Ed448` private key that signs `InRelease` and `Release.gpg` with `sequoia-sq` |
+| `APT_SIGNING_KEY` | Armored GPG private key used by `apt-repo-action` while generating the repository tree before ML-DSA re-signing |
 | `CLOUDFLARE_API_TOKEN` | Cloudflare API token with Pages Edit permission for project `goodkind-apt` |
 
 ## Onboard a producer repository
