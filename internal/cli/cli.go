@@ -18,16 +18,18 @@ const (
 	defaultAPIBase = "https://api.github.com"
 	httpTimeout    = 2 * time.Minute
 	exitUsageError = 2
+	envGHAuth      = "GH_TOKEN"
+	envGitHubAuth  = "GITHUB_TOKEN"
 )
 
 var errMissingRequiredFlags = errors.New("-repos and -out flags are required")
 
 func githubToken() string {
-	if token := os.Getenv("GH_TOKEN"); token != "" {
+	if token := os.Getenv(envGHAuth); token != "" {
 		return token
 	}
 
-	return os.Getenv("GITHUB_TOKEN")
+	return os.Getenv(envGitHubAuth)
 }
 
 // RunProcess parses command-line flags and fetches verified Debian packages.
