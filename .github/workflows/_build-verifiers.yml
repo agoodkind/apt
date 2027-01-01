@@ -1,0 +1,29 @@
+# This reusable workflow builds and packages all RFC 9980 ML-DSA verifier Debian packages for amd64 and arm64.
+name: Build verifier packages
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  sqv:
+    name: sqv
+    uses: ./.github/workflows/_build-verifier.yml
+    with:
+      name: sqv
+      dockerfile: packaging/Dockerfile.sqv
+      nfpm_config: packaging/sqv.nfpm.yaml
+      binary_name: sqv
+      deb_version: "1.6.0-1+goodkind1"
+
+  gpgv-sq:
+    name: gpgv-sq
+    uses: ./.github/workflows/_build-verifier.yml
+    with:
+      name: gpgv-sq
+      dockerfile: packaging/Dockerfile.gpgv-sq
+      nfpm_config: packaging/gpgv-sq.nfpm.yaml
+      binary_name: gpgv-sq
+      deb_version: "0.13.2-1+goodkind1"

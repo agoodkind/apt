@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1
+# This Dockerfile compiles sequoia-sqv against Debian 13 OpenSSL 3.5 for RFC 9980 ML-DSA verification.
+
+FROM rust:1-trixie AS build
+
+ARG SQV_CRATE_VERSION=1.6.0
+
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        clang \
+        libssl-dev \
+        pkg-config
+
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+    cargo install --locked --root /out \
+        --no-default-features \
+        --features crypto-openssl \
+        sequoia-sqv \
+        --version "${SQV_CRATE_VERSION}"
+
+RUN strip /out/bin/sqv
+RUN /out/bin/sqv --version
+RUN ldd /out/bin/sqv
+
+FROM scratch AS artifacts
+COPY --from=build /out/bin/sqv /sqv

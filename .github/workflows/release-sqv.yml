@@ -1,15 +1,13 @@
-# This workflow compiles sequoia-sqv 1.6.0 against Debian 13 OpenSSL 3.5, packages Debian archives for amd64 and arm64, and publishes a GitHub Release.
+# This workflow builds RFC 9980 ML-DSA verifier Debian packages for amd64 and arm64 and publishes a combined GitHub Release.
 name: Release sqv
 
 on:
   push:
     branches: [main]
     paths:
-      - packaging/sqv.nfpm.yaml
-      - .github/workflows/release-sqv.yml
-  pull_request:
-    paths:
-      - packaging/sqv.nfpm.yaml
+      - packaging/**
+      - .github/workflows/_build-verifier.yml
+      - .github/workflows/_build-verifiers.yml
       - .github/workflows/release-sqv.yml
   workflow_dispatch:
 
@@ -19,80 +17,17 @@ permissions:
 env:
   SQV_CRATE_VERSION: "1.6.0"
   SQV_DEB_VERSION: "1.6.0-1+goodkind1"
+  GPGV_SQ_CRATE_VERSION: "0.13.2"
+  GPGV_SQ_DEB_VERSION: "0.13.2-1+goodkind1"
 
 jobs:
-  build:
-    name: Build sqv (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    container:
-      image: rust:1-trixie
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-latest
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Update Debian package index
-        run: apt-get update
-      - name: Install OpenSSL 3.5 build dependencies
-        run: apt-get install -y --no-install-recommends libssl-dev pkg-config clang
-      - name: Compile sequoia-sqv with crypto-openssl
-        run: cargo install --locked --root dist --no-default-features --features crypto-openssl sequoia-sqv --version "${SQV_CRATE_VERSION}"
-      - name: Strip sqv binary
-        run: strip dist/bin/sqv
-      - name: Verify sqv version
-        run: dist/bin/sqv --version
-      - name: Verify OpenSSL dynamic linking
-        run: ldd dist/bin/sqv
-      - uses: actions/upload-artifact@v7
-        with:
-          name: sqv-bin-${{ matrix.arch }}
-          path: dist/bin/sqv
-          if-no-files-found: error
-
-  package:
-    name: Package sqv (${{ matrix.arch }})
-    needs: build
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [amd64, arm64]
-    env:
-      DEB_ARCH: ${{ matrix.arch }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          name: sqv-bin-${{ matrix.arch }}
-          path: dist
-      - name: Ensure sqv binary is executable
-        run: chmod 0755 dist/sqv
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-      - name: Create output directory
-        run: mkdir -p dist/debs
-      - name: Build Debian package
-        run: go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0 package --config packaging/sqv.nfpm.yaml --packager deb --target dist/debs
-      - uses: actions/upload-artifact@v7
-        with:
-          name: sqv-deb-${{ matrix.arch }}
-          path: dist/debs/*.deb
-          if-no-files-found: error
+  verifiers:
+    name: Verifiers
+    uses: ./.github/workflows/_build-verifiers.yml
 
   publish:
     name: Publish sqv GitHub Release
-    if: github.event_name != 'pull_request'
-    needs: package
+    needs: [verifiers]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -102,15 +37,20 @@ jobs:
           pattern: sqv-deb-*
           path: dist/debs
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: gpgv-sq-deb-*
+          path: dist/debs
+          merge-multiple: true
       - name: Generate SHA-256 checksums
         working-directory: dist/debs
         run: sha256sum *.deb > checksums.txt
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: sqv-${{ env.SQV_DEB_VERSION }}
-          name: sqv ${{ env.SQV_DEB_VERSION }}
-          body: Sequoia sqv ${{ env.SQV_CRATE_VERSION }} compiled with crypto-openssl against Debian 13 OpenSSL 3.5 for RFC 9980 ML-DSA verification.
+          tag_name: verifiers-${{ env.SQV_DEB_VERSION }}-${{ env.GPGV_SQ_DEB_VERSION }}
+          name: sqv ${{ env.SQV_DEB_VERSION }} and gpgv-sq ${{ env.GPGV_SQ_DEB_VERSION }}
+          body: Sequoia sqv ${{ env.SQV_CRATE_VERSION }} (Debian 13) and gpgv-sq ${{ env.GPGV_SQ_CRATE_VERSION }} (Ubuntu 24.04 static OpenSSL 3.5) for RFC 9980 ML-DSA verification.
           files: |
             dist/debs/*.deb
             dist/debs/checksums.txt

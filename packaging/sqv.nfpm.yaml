@@ -2,7 +2,7 @@
 name: sqv
 arch: ${DEB_ARCH}
 platform: linux
-version: ${SQV_DEB_VERSION}
+version: ${DEB_VERSION}
 version_schema: none
 section: utils
 priority: optional
