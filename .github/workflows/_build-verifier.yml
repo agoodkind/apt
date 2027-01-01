@@ -1,0 +1,98 @@
+# This reusable workflow compiles a verifier binary in Docker with BuildKit caching and packages Debian archives for amd64 and arm64.
+name: Build verifier package
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: Verifier identifier used for artifact names and BuildKit cache scope
+        required: true
+        type: string
+      dockerfile:
+        description: Path to the verifier Dockerfile
+        required: true
+        type: string
+      nfpm_config:
+        description: Path to the nFPM package specification
+        required: true
+        type: string
+      binary_name:
+        description: Compiled binary filename exported by the Dockerfile artifacts stage
+        required: true
+        type: string
+      deb_version:
+        description: Debian package version passed to nFPM
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ inputs.name }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - name: Build verifier binary
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ inputs.dockerfile }}
+          platforms: ${{ matrix.platform }}
+          target: artifacts
+          outputs: type=local,dest=dist
+          cache-from: type=gha,scope=${{ inputs.name }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ inputs.name }}-${{ matrix.arch }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.name }}-bin-${{ matrix.arch }}
+          path: dist/${{ inputs.binary_name }}
+          if-no-files-found: error
+
+  package:
+    name: Package ${{ inputs.name }} (${{ matrix.arch }})
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    env:
+      DEB_ARCH: ${{ matrix.arch }}
+      DEB_VERSION: ${{ inputs.deb_version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.name }}-bin-${{ matrix.arch }}
+          path: dist
+      - name: Ensure verifier binary is executable
+        run: chmod 0755 "dist/${{ inputs.binary_name }}"
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Create output directory
+        run: mkdir -p dist/debs
+      - name: Build Debian package
+        run: go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0 package --config "${{ inputs.nfpm_config }}" --packager deb --target dist/debs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.name }}-deb-${{ matrix.arch }}
+          path: dist/debs/*.deb
+          if-no-files-found: error

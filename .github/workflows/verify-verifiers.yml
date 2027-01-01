@@ -1,0 +1,19 @@
+# This workflow verifies verifier Debian package builds on pull requests that touch verifier packaging or workflows.
+name: Verify verifiers
+
+on:
+  pull_request:
+    paths:
+      - packaging/**
+      - .github/workflows/_build-verifier.yml
+      - .github/workflows/_build-verifiers.yml
+      - .github/workflows/verify-verifiers.yml
+      - .github/workflows/release-sqv.yml
+
+permissions:
+  contents: read
+
+jobs:
+  verifiers:
+    name: Verifiers
+    uses: ./.github/workflows/_build-verifiers.yml

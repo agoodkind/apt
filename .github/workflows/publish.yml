@@ -1,4 +1,4 @@
-# This workflow collects Debian packages from configured GitHub Releases, signs the APT repository with RFC 9980 ML-DSA, verifies signatures with sqv 1.6.0, and deploys to Cloudflare Pages for apt.goodkind.io.
+# This workflow collects Debian packages from configured GitHub Releases, signs the APT repository with RFC 9980 ML-DSA, verifies signatures with sqv 1.6.0, and deploys to Cloudflare R2 for apt.goodkind.io.
 name: Publish APT repository
 
 on:
@@ -111,13 +111,31 @@ jobs:
     name: Deploy apt.goodkind.io
     needs: sign
     runs-on: ubuntu-latest
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      R2_BUCKET: goodkind-apt
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: apt-repo-signed
           path: repo
-      - uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ee7d7ca7d611ef8c2a07885e8362de0c
-          command: pages deploy repo --project-name=goodkind-apt --branch=main
+      - name: Upload pool packages to R2
+        run: >-
+          aws s3 sync repo/pool "s3://${R2_BUCKET}/pool"
+          --endpoint-url "${R2_ENDPOINT}"
+          --cache-control "public, max-age=31536000, immutable"
+      - name: Upload signed dists metadata to R2
+        run: >-
+          aws s3 sync repo/dists "s3://${R2_BUCKET}/dists"
+          --endpoint-url "${R2_ENDPOINT}"
+          --cache-control "public, max-age=0, must-revalidate"
+          --delete
+      - name: Prune obsolete pool packages from R2
+        run: >-
+          aws s3 sync repo/pool "s3://${R2_BUCKET}/pool"
+          --endpoint-url "${R2_ENDPOINT}"
+          --cache-control "public, max-age=31536000, immutable"
+          --delete

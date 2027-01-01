@@ -1,0 +1,51 @@
+# syntax=docker/dockerfile:1
+# This Dockerfile compiles sequoia-chameleon-gnupg gpgv-sq against static OpenSSL 3.5.0 for Ubuntu 24.04 RFC 9980 ML-DSA verification.
+
+FROM rust:1-bookworm AS build
+
+ARG GPGV_SQ_CRATE_VERSION=0.13.2
+ARG OPENSSL_STATIC_VERSION=3.5.0
+ARG OPENSSL_STATIC_SHA256=344d0a79f1a9b08029b0744e2cc401a43f9c90acd1044d09a530b4885a8e9fc0
+
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        capnproto \
+        clang \
+        libsqlite3-dev \
+        perl \
+        pkg-config
+
+ADD --checksum=sha256:${OPENSSL_STATIC_SHA256} \
+    https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_STATIC_VERSION}/openssl-${OPENSSL_STATIC_VERSION}.tar.gz \
+    /tmp/openssl.tar.gz
+
+RUN mkdir -p /tmp/openssl-src
+RUN tar -xzf /tmp/openssl.tar.gz -C /tmp/openssl-src --strip-components=1
+
+WORKDIR /tmp/openssl-src
+RUN ./Configure no-shared no-tests --prefix=/opt/openssl-3.5 --libdir=lib
+RUN make -j"$(nproc)"
+RUN make install_sw
+
+ENV OPENSSL_DIR=/opt/openssl-3.5
+ENV OPENSSL_STATIC=1
+
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+    cargo install --locked --root /out \
+        --no-default-features \
+        --features crypto-openssl \
+        --bin gpgv-sq \
+        sequoia-chameleon-gnupg \
+        --version "${GPGV_SQ_CRATE_VERSION}"
+
+RUN strip /out/bin/gpgv-sq
+RUN /out/bin/gpgv-sq --version
+RUN ldd /out/bin/gpgv-sq
+
+FROM scratch AS artifacts
+COPY --from=build /out/bin/gpgv-sq /gpgv-sq
